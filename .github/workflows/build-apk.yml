@@ -89,6 +89,10 @@ jobs:
             exit 1
           fi
 
+          if ! grep -q "import_etc2_astc" "$PROJECT_DIR/project.godot"; then
+            printf '\ntextures/vram_compression/import_etc2_astc=true\n' >> "$PROJECT_DIR/project.godot"
+          fi
+
           echo "Using project directory: $PROJECT_DIR"
           mkdir -p "$GITHUB_WORKSPACE/build"
 
