@@ -1,0 +1,107 @@
+name: Build Frostborn Hearth Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Download Godot 4.8-stable and Android Export Templates
+        run: |
+          set -e
+          GODOT_VER="4.8-stable"
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$TEMPLATE_DIR" /tmp/godot_dl
+
+          echo "Downloading Godot ${GODOT_VER} Linux binary..."
+          curl -sSL "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_linux.x86_64.zip" -o /tmp/godot_dl/godot.zip
+          unzip -q /tmp/godot_dl/godot.zip -d /tmp/godot_dl
+          chmod +x "/tmp/godot_dl/Godot_v${GODOT_VER}_linux.x86_64"
+          sudo mv "/tmp/godot_dl/Godot_v${GODOT_VER}_linux.x86_64" /usr/local/bin/godot
+
+          echo "Downloading Godot ${GODOT_VER} export templates..."
+          curl -sSL "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_export_templates.tpz" -o /tmp/godot_dl/templates.tpz
+          unzip -q /tmp/godot_dl/templates.tpz -d /tmp/godot_dl/tpl
+          mv /tmp/godot_dl/tpl/templates/* "$TEMPLATE_DIR/"
+          ls -la "$TEMPLATE_DIR/android_debug.apk"
+
+      - name: Configure Android Debug Keystore and Godot Editor Settings
+        run: |
+          set -e
+          KEYSTORE_DIR="$HOME/.local/share/godot/keystores"
+          CONFIG_DIR="$HOME/.config/godot"
+          mkdir -p "$KEYSTORE_DIR" "$CONFIG_DIR"
+
+          KEYSTORE_PATH="$KEYSTORE_DIR/debug.keystore"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          SDK_PATH="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          cat <<EOF > "$CONFIG_DIR/editor_settings-4.8.tres"
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${SDK_PATH}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/debug_keystore = "${KEYSTORE_PATH}"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+          cp "$CONFIG_DIR/editor_settings-4.8.tres" "$CONFIG_DIR/editor_settings-4.tres"
+
+      - name: Locate Project and Export Android APK
+        run: |
+          set -e
+          PROJECT_DIR="$GITHUB_WORKSPACE"
+
+          if [ ! -f "$PROJECT_DIR/project.godot" ]; then
+            ZIP_FILE=$(find "$GITHUB_WORKSPACE" -maxdepth 2 -name "FrostbornHearth*.zip" | head -n 1)
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Found zipped project: $ZIP_FILE — extracting..."
+              mkdir -p /tmp/frostborn_unzipped
+              unzip -q "$ZIP_FILE" -d /tmp/frostborn_unzipped
+              FOUND_PROJ=$(find /tmp/frostborn_unzipped -name "project.godot" | head -n 1)
+              if [ -n "$FOUND_PROJ" ]; then
+                PROJECT_DIR="$(dirname "$FOUND_PROJ")"
+              fi
+            fi
+          fi
+
+          if [ ! -f "$PROJECT_DIR/project.godot" ]; then
+            echo "ERROR: Could not find project.godot in repository or uploaded zip."
+            exit 1
+          fi
+
+          echo "Using project directory: $PROJECT_DIR"
+          mkdir -p "$GITHUB_WORKSPACE/build"
+
+          echo "Importing Godot project resources..."
+          godot --headless --path "$PROJECT_DIR" --import --quit || true
+
+          echo "Exporting Android APK..."
+          godot --headless --path "$PROJECT_DIR" --export-debug "Android" "$GITHUB_WORKSPACE/build/FrostbornHearth_v0.8.apk"
+          ls -lh "$GITHUB_WORKSPACE/build/FrostbornHearth_v0.8.apk"
+
+      - name: Upload Playable Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: FrostbornHearth-v0.8-APK
+          path: build/FrostbornHearth_v0.8.apk
+          if-no-files-found: error
